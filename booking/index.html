@@ -66,7 +66,7 @@ const label=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',weekday:'l
 let service='consult',slot='',date='',count=14,busy=new Set(),loaded=false,readyServer=false,contactOpen=false,sending=false,finished=false;
 let clientKey=crypto.randomUUID().replaceAll('-','');
 const today=()=>fmt.format(new Date()),moment=(d,t)=>new Date(d+'T'+t+':00+03:00'),key=(d,t)=>d+' '+t;
-const valid=(d,t)=>loaded&&readyServer&&d&&times.includes(t)&&moment(d,t)>new Date()&&moment(d,'12:00').getUTCDay()!==0&&!busy.has(key(d,t));
+const valid=(d,t)=>d&&times.includes(t)&&moment(d,t)>new Date()&&moment(d,'12:00').getUTCDay()!==0&&!busy.has(key(d,t));
 function render(){
  q('headline').textContent='ОНЛАЙН-ЗАПИСЬ';q('hero').textContent='С заботой о вашей семье';q('offer').textContent='Выберите консультацию или полное сопровождение.';
  q('cp').innerHTML='<strong>3 000 ₽</strong>';q('fp').innerHTML='<strong>7 000 ₽</strong>';
@@ -77,25 +77,25 @@ function render(){
   const day=new Date(moment(today(),'12:00').getTime()+i*86400000),ds=fmt.format(day),sun=day.getUTCDay()===0,full=!sun&&times.every(t=>busy.has(key(ds,t)));
   const card=document.createElement('div');card.className='day'+(full?' full':'');
   const head=document.createElement('div');head.className='dayhead';const name=document.createElement('div');name.textContent=label.format(day);
-  const state=document.createElement('span');state.textContent=sun?'Выходной':full?'Всё занято':loaded&&readyServer?'По расписанию':'Нет связи';head.append(name,state);card.append(head);
+  const state=document.createElement('span');state.textContent=sun?'Выходной':full?'Всё занято':loaded&&readyServer?'По расписанию':'Время требует подтверждения';head.append(name,state);card.append(head);
   const grid=document.createElement('div');grid.className='slots';
   for(const t of times){
    const b=document.createElement('button'),taken=busy.has(key(ds,t));b.textContent=t;b.disabled=!valid(ds,t)||sending;
    b.className=taken?'busy':b.disabled?'closed':date===ds&&slot===t?'selected':'';
-   b.setAttribute('aria-label',label.format(day)+' '+t+(taken?' занято':b.disabled?' недоступно':' свободно'));
+   b.setAttribute('aria-label',label.format(day)+' '+t+(taken?' занято':b.disabled?' недоступно':readyServer?' свободно':' предварительный выбор'));
    b.setAttribute('aria-pressed',String(date===ds&&slot===t));
    b.onclick=()=>{date=ds;slot=t;contactOpen=false;clientKey=crypto.randomUUID().replaceAll('-','');render();q('bookingAction').scrollIntoView({behavior:'smooth',block:'start'})};grid.append(b)
   }card.append(grid);q('times').append(card)
  }
  q('more').hidden=count>=56;
- const ready=loaded&&readyServer&&(service==='full'||valid(date,slot));
- q('bookingAction').hidden=!ready;q('contactPanel').hidden=!ready||!contactOpen;
- q('summary').textContent=service==='full'?'Полное сопровождение • 7 000 ₽\nБронирование услуги и её стоимости. Без выбора даты и времени.':'Консультация • 3 000 ₽\n'+date.split('-').reverse().join('.')+' в '+slot+' МСК • до 120 минут';
+ const ready=service==='full'||valid(date,slot);
+ q('bookingAction').hidden=false;q('contactPanel').hidden=!contactOpen;
+ q('summary').textContent=service==='full'?'Полное сопровождение • 7 000 ₽\nБронирование услуги и её стоимости. Без выбора даты и времени.':'Консультация • 3 000 ₽\n'+(date?date.split('-').reverse().join('.'): '')+(date?' в '+slot+' МСК • до 120 минут':'Выберите дату и время в календаре');
  q('links').replaceChildren();q('status').textContent='Выберите мессенджер. Для WhatsApp и MAX укажите телефон с кодом страны.';
  for(const name of ['Telegram','WhatsApp','MAX']){
-  const b=document.createElement('button');b.textContent=name;b.className='book-cta';b.disabled=sending;b.onclick=()=>submit(name);q('links').append(b)
+  const b=document.createElement('button');b.textContent=name;b.className='book-cta';b.disabled=sending||!ready;b.onclick=()=>submit(name);q('links').append(b)
  }
- q('book').disabled=sending;
+ q('book').disabled=sending||!ready;
 }
 function showSuccess(result,messenger){
  finished=true;q('book').hidden=true;q('links').replaceChildren();q('status').textContent=messenger==='Telegram'?'Остался один шаг: откройте бота и нажмите «Старт». Время зарезервировано на 30 минут.':'Заявка №'+result.id+' сохранена. Дождитесь подтверждения Анастасии. При необходимости отправьте ей сообщение.';
@@ -109,13 +109,14 @@ function showSuccess(result,messenger){
 }
 async function submit(messenger){
  if(sending||finished)return;
+ if(service==='consult'&&!valid(date,slot)){q('status').textContent='Выберите дату и время.';return}
  const contact=q('clientContact').value.trim();
  if(messenger!=='Telegram'&&!/^\+?[\d\s()\-]{10,24}$/.test(contact)){q('status').textContent='Укажите телефон с кодом страны, например +7 900 000 00 00.';q('clientContact').focus();return}
  sending=true;q('links').querySelectorAll('button').forEach(b=>b.disabled=true);q('status').textContent='Сохраняем заявку…';
  try{
   const r=await fetch(API+'/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service,day:date,slot,name:q('clientName').value.trim(),contact:messenger==='Telegram'?'':contact,messenger,client_key:clientKey}),signal:AbortSignal.timeout(15000)});
   const data=await r.json();if(!r.ok)throw new Error(data.error||'Не удалось сохранить заявку.');showSuccess(data,messenger)
- }catch(e){q('status').textContent=(e.name==='TimeoutError'?'Ответ задерживается. Нажмите ещё раз: повторная заявка не создастся.':e.message||'Нет связи с сервером.')+' Заявка не подтверждена.';q('links').querySelectorAll('button').forEach(b=>b.disabled=false)}finally{sending=false}
+ }catch(e){q('status').textContent='Не удалось подтвердить запись через сервер. Можно отправить запрос напрямую. Выбранное время не забронировано до подтверждения Анастасии.';q('links').querySelectorAll('button').forEach(b=>b.disabled=false);const msg='Здравствуйте! Хочу записаться. '+q('summary').textContent+(q('clientName').value.trim()?' Имя: '+q('clientName').value.trim()+'.':'');q('msg').value=msg;const urls={Telegram:'https://t.me/sity_house?text='+encodeURIComponent(msg),WhatsApp:'https://wa.me/79283295566?text='+encodeURIComponent(msg),MAX:'https://max.ru/u/f9LHodD0cOJC_N73VgX90Adi6sUF5Ol5QyDqWtznagSgdjvOFeI_1Vj_CFg'};const a=document.createElement('a');a.textContent='Отправить запрос в '+messenger;a.href=urls[messenger];a.target='_blank';a.rel='noopener';if(messenger==='MAX')a.onclick=()=>{navigator.clipboard?.writeText(msg).catch(()=>{})};q('links').append(a)}finally{sending=false}
 }
 q('consult').onclick=()=>{service='consult';contactOpen=false;clientKey=crypto.randomUUID().replaceAll('-','');render()};
 q('full').onclick=()=>{service='full';contactOpen=false;clientKey=crypto.randomUUID().replaceAll('-','');render();if(!q('bookingAction').hidden)q('fullNotice').scrollIntoView({behavior:'smooth',block:'center'})};
@@ -124,9 +125,9 @@ q('more').onclick=()=>{count+=14;render()};
 q('copy').onclick=async()=>{try{await navigator.clipboard.writeText(q('msg').value);q('copy').textContent='Скопировано'}catch{q('msg').select()}};
 async function refresh(){
  if(sending||finished)return;
- try{const r=await fetch(API+'/availability.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();const x=await r.json();if(!Array.isArray(x.busy))throw Error();busy=new Set(x.busy);loaded=true;readyServer=x.ready===true;q('availability').textContent=readyServer?'Занятые окна отмечены красным. Заявка ожидает подтверждения Анастасии.':'Онлайн-запись пока настраивается. Напишите Анастасии в Telegram: @sity_house.'}
- catch{loaded=false;readyServer=false;q('availability').textContent='Не удалось загрузить расписание. Попробуйте позже или напишите Анастасии в Telegram: @sity_house.'}
- if(!finished&&!sending)render();
+ try{const r=await fetch(API+'/availability.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();const x=await r.json();if(!Array.isArray(x.busy))throw Error();busy=new Set(x.busy);loaded=true;readyServer=x.ready===true;q('availability').textContent=readyServer?'Занятые окна отмечены красным. Заявка ожидает подтверждения Анастасии.':'Автоматическое подтверждение пока недоступно. Выберите желаемое время и отправьте запрос.'}
+ catch{loaded=false;readyServer=false;q('availability').textContent='Расписание не удалось загрузить. Можно выбрать желаемое время и отправить запрос. Свободное окно подтверждается отдельно.'}
+ if(!finished&&!sending&&!contactOpen)render();
 }
 render();refresh();setInterval(refresh,30000);
 

@@ -110,15 +110,16 @@ async function submit(messenger){
  if(service==='npd'&&!promoOpen()){render();return}
  if(service==='consult'&&!valid(date,slot)){q('status').textContent='Выберите свободное время.';return}
  const contact=q('clientContact').value.trim();
- if(messenger!=='Telegram'&&!/^\+?[\d\s()\-]{10,24}$/.test(contact)){q('status').textContent='Укажите телефон с кодом страны.';q('clientContact').focus();return}
+ if(!q('clientName').value.trim()){q('status').textContent='Укажите имя.';q('clientName').focus();return}
+ if(!/^\+?[\d\s()\-]{10,24}$/.test(contact)&&!(messenger==='Telegram'&&/^@[A-Za-z0-9_]{5,32}$/.test(contact))){q('status').textContent='Укажите телефон с кодом страны.';q('clientContact').focus();return}
  sending=true;q('links').querySelectorAll('button').forEach(b=>b.disabled=true);q('status').textContent='Сохраняем заявку…';
  try{
- const response=await fetch(API+'/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service,day:date,slot,name:q('clientName').value.trim(),contact:messenger==='Telegram'?'':contact,messenger,client_key:clientKey}),signal:AbortSignal.timeout(15000)});
+ const response=await fetch(API+'/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service,day:date,slot,name:q('clientName').value.trim(),contact,messenger,client_key:clientKey}),signal:AbortSignal.timeout(15000)});
  const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось сохранить заявку.');
  finished=true;const msg=messageForBooking()+'\nЗаявка №'+result.id;q('msg').value=msg;
  q('status').textContent='Заявка №'+result.id+' сохранена. Ожидайте подтверждения.';
- const urls={Telegram:result.telegram_url||'https://t.me/KotovaBookingBot',WhatsApp:'https://wa.me/79283295566?text='+encodeURIComponent(msg),MAX:'https://max.ru/u/f9LHodD0cOJC_N73VgX90Adi6sUF5Ol5QyDqWtznagSgdjvOFeI_1Vj_CFg'};
- q('links').replaceChildren();const a=document.createElement('a');a.textContent=messenger==='Telegram'?'Открыть Telegram и нажать «Старт»':'Написать в '+messenger;a.href=urls[messenger];a.target='_blank';a.rel='noopener';if(messenger==='MAX')a.onclick=()=>navigator.clipboard?.writeText(msg).catch(()=>{});q('links').append(a);
+ const urls={Telegram:'https://t.me/sity_house?text='+encodeURIComponent(msg),WhatsApp:'https://wa.me/79283295566?text='+encodeURIComponent(msg),MAX:'https://max.ru/u/f9LHodD0cOJC_N73VgX90Adi6sUF5Ol5QyDqWtznagSgdjvOFeI_1Vj_CFg'};
+ q('links').replaceChildren();const a=document.createElement('a');a.textContent=messenger==='Telegram'?'Написать в Telegram':'Написать в '+messenger;a.href=urls[messenger];a.target='_blank';a.rel='noopener';if(messenger==='MAX')a.onclick=()=>navigator.clipboard?.writeText(msg).catch(()=>{});q('links').append(a);
  const reset=document.createElement('button');reset.textContent='Вернуться к расписанию';reset.onclick=()=>location.reload();q('links').append(reset);q('book').hidden=true;q('schedule').hidden=true;for(const id of ['consult','full','npd','clientName','clientContact'])q(id).disabled=true;
  }catch(e){q('status').textContent=e.message+' Повторите попытку.';q('links').querySelectorAll('button').forEach(b=>b.disabled=false)}finally{sending=false}
 }

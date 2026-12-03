@@ -66,7 +66,7 @@ const label=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',weekday:'l
 let service='consult',slot='',date='',count=14,busy=new Set(),loaded=false,readyServer=false,contactOpen=false,sending=false,finished=false;
 let clientKey=crypto.randomUUID().replaceAll('-','');
 const today=()=>fmt.format(new Date()),moment=(d,t)=>new Date(d+'T'+t+':00+03:00'),key=(d,t)=>d+' '+t;
-const valid=(d,t)=>d&&times.includes(t)&&moment(d,t)>new Date()&&moment(d,'12:00').getUTCDay()!==0&&!busy.has(key(d,t));
+const valid=(d,t)=>loaded&&readyServer&&d&&times.includes(t)&&moment(d,t)>new Date()&&moment(d,'12:00').getUTCDay()!==0&&!busy.has(key(d,t));
 const promoOpen=()=>today()<='2026-12-15';
 function render(){
  if(service==='npd'&&!promoOpen()){service='consult';contactOpen=false;date='';slot='';}
@@ -91,10 +91,10 @@ function render(){
   }card.append(grid);q('times').append(card)
  }
  q('more').hidden=count>=56;
- const ready=service==='full'||(service==='npd'&&promoOpen())||(service==='consult'&&valid(date,slot));
+ const ready=loaded&&readyServer&&(service==='full'||(service==='npd'&&promoOpen())||(service==='consult'&&valid(date,slot)));
  q('bookingAction').hidden=false;q('contactPanel').hidden=!contactOpen;
  q('summary').textContent=service==='npd'?'ИП на НПД • 8 000 ₽ вместо 16 000 ₽\nАкция до 15 декабря включительно. Без выбора даты и времени.':service==='full'?'Полное сопровождение • 7 000 ₽\nБронирование услуги и её стоимости. Без выбора даты и времени.':'Консультация • 3 000 ₽\n'+(date?date.split('-').reverse().join('.'): '')+(date?' в '+slot+' МСК • до 120 минут':'Выберите дату и время в календаре');
- q('msg').value=ready?messageForBooking():'';q('links').replaceChildren();q('status').textContent='Выберите мессенджер: откроется личная переписка с готовым сообщением.';
+ q('msg').value=ready?messageForBooking():'';q('links').replaceChildren();q('status').textContent='Выберите мессенджер. Заявка будет сохранена и отправлена администратору.';
  for(const name of ['Telegram','WhatsApp','MAX']){
   const b=document.createElement('button');b.textContent=name;b.className='book-cta';b.disabled=sending||!ready;b.onclick=()=>submit(name);q('links').append(b)
  }
@@ -104,19 +104,23 @@ function messageForBooking(){
  const name=q('clientName').value.trim(),contact=q('clientContact').value.trim();
  return (service==='npd'?'Здравствуйте! Хочу забронировать сопровождение по ИП на НПД для получения декретных выплат со скидкой 50% за 8 000 ₽.':service==='full'?'Здравствуйте! Хочу записаться на полное сопровождение по единому пособию за 7 000 ₽. Хочу забронировать услугу и её стоимость.':'Здравствуйте! Хочу записаться на индивидуальную консультацию по единому пособию за 3 000 ₽. Желаемая дата: '+date.split('-').reverse().join('.')+', время: '+slot+' МСК.')+(name?'\nМеня зовут '+name+'.':'')+(contact?'\nМой телефон: '+contact:'');
 }
-function submit(messenger){
+async function submit(messenger){
  if(sending||finished)return;
- if(service==='npd'&&!promoOpen()){render();alert('Акция завершена. Запись недоступна.');return;}
- if(service==='consult'&&!valid(date,slot)){q('status').textContent='Выберите дату и время.';return}
- const msg=messageForBooking();q('msg').value=msg;
- const urls={Telegram:'https://t.me/sity_house?text='+encodeURIComponent(msg),WhatsApp:'https://wa.me/79283295566?text='+encodeURIComponent(msg),MAX:'https://max.ru/u/f9LHodD0cOJC_N73VgX90Adi6sUF5Ol5QyDqWtznagSgdjvOFeI_1Vj_CFg'};
- if(messenger==='MAX'){
-  navigator.clipboard?.writeText(msg).then(()=>{q('status').textContent='Текст скопирован. Вставьте его в личную переписку и отправьте.'}).catch(()=>{q('status').textContent='Скопируйте готовое сообщение кнопкой ниже и отправьте его в MAX.'});
-  q('status').textContent='Откройте переписку в MAX и вставьте готовое сообщение. При необходимости воспользуйтесь кнопкой копирования.';
- }else q('status').textContent='В личной переписке откроется готовый текст. Нажмите «Отправить». Запись подтверждает Анастасия.';
- const opened=window.open(urls[messenger],'_blank','noopener');
- const prior=q('links').querySelector('a');if(prior)prior.remove();
- const a=document.createElement('a');a.textContent='Открыть личную переписку в '+messenger;a.href=urls[messenger];a.target='_blank';a.rel='noopener';q('links').append(a);
+ if(!loaded||!readyServer){q('status').textContent='Сервер записи недоступен.';return}
+ if(service==='npd'&&!promoOpen()){render();return}
+ if(service==='consult'&&!valid(date,slot)){q('status').textContent='Выберите свободное время.';return}
+ const contact=q('clientContact').value.trim();
+ if(messenger!=='Telegram'&&!/^\+?[\d\s()\-]{10,24}$/.test(contact)){q('status').textContent='Укажите телефон с кодом страны.';q('clientContact').focus();return}
+ sending=true;q('links').querySelectorAll('button').forEach(b=>b.disabled=true);q('status').textContent='Сохраняем заявку…';
+ try{
+ const response=await fetch(API+'/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service,day:date,slot,name:q('clientName').value.trim(),contact:messenger==='Telegram'?'':contact,messenger,client_key:clientKey}),signal:AbortSignal.timeout(15000)});
+ const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось сохранить заявку.');
+ finished=true;const msg=messageForBooking()+'\nЗаявка №'+result.id;q('msg').value=msg;
+ q('status').textContent='Заявка №'+result.id+' сохранена. Ожидайте подтверждения.';
+ const urls={Telegram:result.telegram_url||'https://t.me/KotovaBookingBot',WhatsApp:'https://wa.me/79283295566?text='+encodeURIComponent(msg),MAX:'https://max.ru/u/f9LHodD0cOJC_N73VgX90Adi6sUF5Ol5QyDqWtznagSgdjvOFeI_1Vj_CFg'};
+ q('links').replaceChildren();const a=document.createElement('a');a.textContent=messenger==='Telegram'?'Открыть Telegram и нажать «Старт»':'Написать в '+messenger;a.href=urls[messenger];a.target='_blank';a.rel='noopener';if(messenger==='MAX')a.onclick=()=>navigator.clipboard?.writeText(msg).catch(()=>{});q('links').append(a);
+ const reset=document.createElement('button');reset.textContent='Вернуться к расписанию';reset.onclick=()=>location.reload();q('links').append(reset);q('book').hidden=true;q('schedule').hidden=true;for(const id of ['consult','full','npd','clientName','clientContact'])q(id).disabled=true;
+ }catch(e){q('status').textContent=e.message+' Повторите попытку.';q('links').querySelectorAll('button').forEach(b=>b.disabled=false)}finally{sending=false}
 }
 q('consult').onclick=()=>{service='consult';contactOpen=false;clientKey=crypto.randomUUID().replaceAll('-','');render()};
 q('full').onclick=()=>{service='full';contactOpen=false;clientKey=crypto.randomUUID().replaceAll('-','');render();if(!q('bookingAction').hidden)q('fullNotice').scrollIntoView({behavior:'smooth',block:'center'})};
@@ -126,9 +130,9 @@ q('more').onclick=()=>{count+=14;render()};
 q('copy').onclick=async()=>{try{await navigator.clipboard.writeText(q('msg').value);q('copy').textContent='Скопировано'}catch{q('msg').select()}};
 async function refresh(){
  if(sending||finished)return;
- try{const r=await fetch(API+'/availability.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();const x=await r.json();if(!Array.isArray(x.busy))throw Error();busy=new Set(x.busy);loaded=true;readyServer=x.ready===true;q('availability').textContent=readyServer?'Занятые окна отмечены красным. Заявка ожидает подтверждения Анастасии.':'Автоматическое подтверждение пока недоступно. Выберите желаемое время и отправьте запрос.'}
- catch{loaded=false;readyServer=false;q('availability').textContent='Расписание не удалось загрузить. Можно выбрать желаемое время и отправить запрос. Свободное окно подтверждается отдельно.'}
- if(!finished&&!sending&&!contactOpen)render();
+ try{const r=await fetch(API+'/availability.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();const x=await r.json();if(!Array.isArray(x.busy))throw Error();busy=new Set(x.busy);loaded=true;readyServer=x.ready===true;q('availability').textContent=readyServer?'Занятые окна отмечены красным. Заявка ожидает подтверждения Анастасии.':'Сервер записи временно недоступен. Попробуйте позже.'}
+ catch{loaded=false;readyServer=false;q('availability').textContent='Расписание не удалось загрузить. Попробуйте позже.'}
+ if(!finished&&!sending)render();
 }
 render();refresh();setInterval(refresh,30000);setInterval(()=>{if(!promoOpen()&&!q('npd').hidden)render();},1000);
 
